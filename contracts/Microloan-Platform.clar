@@ -6,9 +6,12 @@
 (define-constant err-loan-not-active (err u104))
 (define-constant err-already-funded (err u105))
 (define-constant err-repayment-failed (err u106))
+(define-constant err-invalid-btc-price (err u107))
+(define-constant err-healthy-loan (err u108))
 
 (define-data-var minimum-collateral-ratio uint u150)
 (define-data-var platform-fee uint u1)
+(define-data-var btc-price-usd uint u50000)
 
 (define-map loans
     { loan-id: uint }
@@ -129,6 +132,83 @@
         (asserts! (is-eq (get status loan) "ACTIVE") err-loan-not-active)
         (asserts! (>= burn-block-height (get end-height loan)) err-not-authorized)
         (map-set loans { loan-id: loan-id } (merge loan { status: "LIQUIDATED" }))
+        (ok true)
+    )
+)
+
+(define-public (update-btc-price (new-price uint))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-not-authorized)
+        (asserts! (> new-price u0) err-invalid-btc-price)
+        (var-set btc-price-usd new-price)
+        (ok true)
+    )
+)
+
+(define-read-only (get-loan-health (loan-id uint))
+    (match (map-get? loans { loan-id: loan-id })
+        loan (let (
+                (collateral-value-usd (* (get collateral-btc loan) (var-get btc-price-usd)))
+                (loan-value-usd (* (get amount-stx loan) u100))
+                (current-ratio (/ (* collateral-value-usd u100) loan-value-usd))
+            )
+            (ok {
+                health-ratio: current-ratio,
+                is-healthy: (>= current-ratio (var-get minimum-collateral-ratio)),
+                collateral-value: collateral-value-usd,
+                loan-value: loan-value-usd
+            })
+        )
+        err-no-loan-found
+    )
+)
+
+(define-read-only (get-at-risk-loans (max-loans uint))
+    (let (
+            (risky-loans (filter is-loan-at-risk (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10)))
+        )
+        (ok risky-loans)
+    )
+)
+
+(define-private (is-loan-at-risk (loan-id uint))
+    (match (map-get? loans { loan-id: loan-id })
+        loan (let (
+                (collateral-value-usd (* (get collateral-btc loan) (var-get btc-price-usd)))
+                (loan-value-usd (* (get amount-stx loan) u100))
+                (current-ratio (/ (* collateral-value-usd u100) loan-value-usd))
+            )
+            (and
+                (is-eq (get status loan) "ACTIVE")
+                (< current-ratio (var-get minimum-collateral-ratio))
+            )
+        )
+        false
+    )
+)
+
+(define-public (partial-liquidate (loan-id uint) (liquidation-amount uint))
+    (let (
+            (loan (unwrap! (map-get? loans { loan-id: loan-id }) err-no-loan-found))
+            (collateral-value-usd (* (get collateral-btc loan) (var-get btc-price-usd)))
+            (loan-value-usd (* (get amount-stx loan) u100))
+            (current-ratio (/ (* collateral-value-usd u100) loan-value-usd))
+            (lender (unwrap! (get lender loan) err-no-loan-found))
+            (collateral-to-liquidate (/ (* liquidation-amount u100) (var-get btc-price-usd)))
+            (remaining-collateral (- (get collateral-btc loan) collateral-to-liquidate))
+            (remaining-loan-amount (- (get amount-stx loan) liquidation-amount))
+        )
+        (asserts! (is-eq (get status loan) "ACTIVE") err-loan-not-active)
+        (asserts! (< current-ratio (var-get minimum-collateral-ratio)) err-healthy-loan)
+        (asserts! (is-eq tx-sender lender) err-not-authorized)
+        (asserts! (< liquidation-amount (get amount-stx loan)) err-not-authorized)
+        (try! (stx-transfer? liquidation-amount tx-sender (get borrower loan)))
+        (map-set loans { loan-id: loan-id }
+            (merge loan {
+                amount-stx: remaining-loan-amount,
+                collateral-btc: remaining-collateral,
+            })
+        )
         (ok true)
     )
 )
