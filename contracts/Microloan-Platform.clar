@@ -13,6 +13,9 @@
 (define-data-var minimum-collateral-ratio uint u150)
 (define-data-var platform-fee uint u1)
 (define-data-var btc-price-usd uint u50000)
+(define-data-var base-interest-rate uint u5)
+(define-data-var max-interest-rate uint u25)
+(define-data-var ltv-penalty-threshold uint u130)
 
 (define-map loans
     { loan-id: uint }
@@ -355,4 +358,86 @@
             on-time-rate: u0,
         })
     )
+)
+
+(define-read-only (calculate-dynamic-interest-rate
+        (user principal)
+        (ltv-ratio uint)
+    )
+    (let (
+            (user-stats (match (map-get? user-payment-stats { user: user })
+                stats
+                stats
+                {
+                    total-payments: u0,
+                    total-amount-paid: u0,
+                    on-time-payments: u0,
+                    late-payments: u0,
+                }
+            ))
+            (payment-score (if (> (get total-payments user-stats) u0)
+                (/ (* (get on-time-payments user-stats) u100)
+                    (get total-payments user-stats)
+                )
+                u0
+            ))
+            (ltv-adjustment (if (> ltv-ratio (var-get ltv-penalty-threshold))
+                (/ (* (- ltv-ratio (var-get ltv-penalty-threshold)) u10) u100)
+                u0
+            ))
+            (score-discount (if (>= payment-score u90)
+                u2
+                (if (>= payment-score u70)
+                    u1
+                    u0
+                )
+            ))
+            (final-rate (+ (var-get base-interest-rate) ltv-adjustment))
+            (discounted-rate (if (> final-rate score-discount)
+                (- final-rate score-discount)
+                u1
+            ))
+        )
+        (ok {
+            suggested-rate: (if (> discounted-rate (var-get max-interest-rate))
+                (var-get max-interest-rate)
+                discounted-rate
+            ),
+            payment-score: payment-score,
+            ltv-penalty: ltv-adjustment,
+            discount-applied: score-discount,
+        })
+    )
+)
+
+(define-public (update-rate-parameters
+        (new-base-rate uint)
+        (new-max-rate uint)
+        (new-ltv-threshold uint)
+    )
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-not-authorized)
+        (asserts! (and (> new-base-rate u0) (<= new-base-rate u50))
+            err-not-authorized
+        )
+        (asserts! (and (> new-max-rate u0) (<= new-max-rate u100))
+            err-not-authorized
+        )
+        (asserts! (and (> new-ltv-threshold u100) (<= new-ltv-threshold u200))
+            err-not-authorized
+        )
+        (var-set base-interest-rate new-base-rate)
+        (var-set max-interest-rate new-max-rate)
+        (var-set ltv-penalty-threshold new-ltv-threshold)
+        (ok true)
+    )
+)
+
+(define-read-only (get-rate-parameters)
+    (ok {
+        base-rate: (var-get base-interest-rate),
+        max-rate: (var-get max-interest-rate),
+        ltv-threshold: (var-get ltv-penalty-threshold),
+        minimum-collateral-ratio: (var-get minimum-collateral-ratio),
+    })
 )
