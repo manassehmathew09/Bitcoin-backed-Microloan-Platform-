@@ -74,7 +74,7 @@
     (description (string-utf8 500)))
     (let 
         ((request-id (get-next-request-id))
-         (current-time (unwrap-panic (get-stacks-block-info? time (- stacks-block-height u1)))))
+         (current-time block-height))
         (asserts! (> amount u0) ERR-INVALID-AMOUNT)
         (asserts! (> collateral-amount u0) ERR-INVALID-AMOUNT)
         (asserts! (> duration u0) ERR-INVALID-AMOUNT)
@@ -105,7 +105,7 @@
     (let 
         ((request (unwrap! (map-get? loan-requests request-id) ERR-NOT-FOUND))
          (loan-id (get-next-loan-id))
-         (current-time (unwrap-panic (get-stacks-block-info? time (- stacks-block-height u1))))
+         (current-time block-height)
          (due-date (+ current-time (get duration request)))
          (platform-fee (calculate-platform-fee (get amount request))))
         
@@ -234,4 +234,16 @@
     (begin
         (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-OWNER-ONLY)
         ;; Implementation for contract pausing would go here
+        (ok true)))
+
+(define-public (cancel-loan-request (request-id uint))
+    (let ((request (unwrap! (map-get? loan-requests request-id) ERR-NOT-FOUND)))
+        (asserts! (is-eq tx-sender (get borrower request)) ERR-UNAUTHORIZED)
+        (asserts! (is-eq (get status request) "pending") ERR-LOAN-NOT-ACTIVE)
+        (map-set loan-requests request-id (merge request {status: "cancelled"}))
+        (print {
+            event: "loan-request-cancelled",
+            request-id: request-id,
+            borrower: tx-sender
+        })
         (ok true)))

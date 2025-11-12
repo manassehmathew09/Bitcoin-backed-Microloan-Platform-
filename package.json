@@ -1,0 +1,7 @@
+{
+  "name": "bitcoin-backed-microloan-platform",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "echo \"No test suite configured yet\" && exit 0"
+  }
+}

@@ -8,8 +8,14 @@ cache_dir = "./.cache"
 [contracts.test]
 path = "contracts/test.clar"
 
+[contracts.microloan-core]
+path = "contracts/microloan-core.clar"
+
 [contracts.loan-insurance]
 path = "contracts/loan-insurance.clar"
+
+[contracts.reputation-system]
+path = "contracts/reputation-system.clar"
 
 [repl.analysis]
 passes = ["check_checker"]
